@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>OrgPath2Vec 組織空間エクスプローラー</title>
+<style>
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", "Hiragino Sans", "Yu Gothic", sans-serif;
+  background: #ffffff;
+  color: #1a1a1a;
+  padding: 24px 0;
+}
+.wrap { max-width: 720px; margin: 0 auto; padding: 0 16px; }
+
+.section-label {
+  font-size: 11px; font-weight: 500; letter-spacing: 0.08em;
+  color: #888; text-transform: uppercase; margin-bottom: 10px;
+}
+.controls { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.cluster-btn {
+  font-size: 12px; padding: 5px 11px; border-radius: 20px;
+  border: 1px solid #d5d5d5;
+  background: #ffffff;
+  color: #555;
+  cursor: pointer; transition: background 0.12s, color 0.12s, border-color 0.12s;
+  font-family: inherit;
+}
+.cluster-btn:hover { background: #f4f4f4; border-color: #bbb; }
+.cluster-btn.active { color: #fff; border-color: transparent; }
+
+.canvas-outer {
+  position: relative; width: 100%; height: 460px;
+  border: 1px solid #e8e8e8;
+  border-radius: 12px;
+  overflow: hidden; cursor: grab;
+  background: #fafafa;
+}
+.canvas-outer:active { cursor: grabbing; }
+canvas { position: absolute; top: 0; left: 0; }
+
+.zoom-btns {
+  position: absolute; bottom: 12px; right: 12px;
+  display: flex; flex-direction: column; gap: 4px; z-index: 10;
+}
+.zoom-btn {
+  width: 30px; height: 30px; border-radius: 8px;
+  border: 1px solid #d5d5d5;
+  background: #ffffff;
+  color: #333;
+  font-size: 17px; cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+  font-family: inherit; transition: background 0.1s;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+}
+.zoom-btn:hover { background: #f4f4f4; }
+
+.zoom-hint {
+  position: absolute; bottom: 14px; left: 14px;
+  font-size: 11px; color: #aaa; pointer-events: none;
+}
+
+.info-panel {
+  margin-top: 12px; padding: 14px 18px;
+  background: #f7f7f7;
+  border-radius: 12px;
+  border: 1px solid #ebebeb;
+  min-height: 76px;
+}
+.info-title { font-size: 14px; font-weight: 500; color: #1a1a1a; margin: 0 0 5px; }
+.info-sub   { font-size: 13px; color: #777; margin: 0; }
+.step-arrow { color: #bbb; margin: 0 2px; }
+
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 12px; }
+.legend-item { display: flex; align-items: center; gap: 5px; font-size: 11px; color: #777; }
+.legend-dot  { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <p class="section-label">キャリアパターンを選択</p>
+  <div class="controls" id="controls"></div>
+  <div class="canvas-outer" id="canvasOuter">
+    <canvas id="c"></canvas>
+    <div class="zoom-btns">
+      <button class="zoom-btn" id="zoomIn"    title="ズームイン">+</button>
+      <button class="zoom-btn" id="zoomOut"   title="ズームアウト">&#8722;</button>
+      <button class="zoom-btn" id="zoomReset" title="全体表示" style="font-size:13px;">&#8635;</button>
+    </div>
+    <div class="zoom-hint">スクロール・ドラッグで移動</div>
+  </div>
+  <div class="info-panel" id="info">
+    <p class="info-title" style="color:#aaa;font-weight:400;">クラスターを選択するとキャリアパスが表示されます</p>
+  </div>
+  <div class="legend" id="legend"></div>
+</div>
+
+<script>
+const DATA = {"nodes":[{"code":1001,"所属":"営業部第一営業課","部":"営業部","課":"第一営業課","u1":16.64185905456543,"u2":-11.295209884643555},{"code":1002,"所属":"営業部第二営業課","部":"営業部","課":"第二営業課","u1":16.94700813293457,"u2":-11.561175346374512},{"code":1003,"所属":"営業部第三営業課","部":"営業部","課":"第三営業課","u1":16.61967658996582,"u2":-11.188234329223633},{"code":1101,"所属":"営業部関西支店","部":"営業部","課":"関西支店","u1":16.26493263244629,"u2":-11.751607894897461},{"code":1102,"所属":"営業部東北支店","部":"営業部","課":"東北支店","u1":16.28605842590332,"u2":-11.70386028289795},{"code":1103,"所属":"営業部名古屋支店","部":"営業部","課":"名古屋支店","u1":16.447404861450195,"u2":-11.866129875183105},{"code":1201,"所属":"営業部海外事業開発室","部":"営業部","課":"海外事業開発室","u1":17.990440368652344,"u2":-11.601336479187012},{"code":1301,"所属":"営業部新規事業開発室","部":"営業部","課":"新規事業開発室","u1":18.008625030517578,"u2":-12.199251174926758},{"code":1302,"所属":"営業部商品企画室","部":"営業部","課":"商品企画室","u1":18.031944274902344,"u2":-12.097102165222168},{"code":1303,"所属":"営業部マーケティング室","部":"営業部","課":"マーケティング室","u1":17.613405227661133,"u2":-12.078743934631348},{"code":2001,"所属":"研究部基盤技術開発課","部":"研究部","課":"基盤技術開発課","u1":18.900100708007812,"u2":21.50664520263672},{"code":2002,"所属":"研究部生産技術開発課","部":"研究部","課":"生産技術開発課","u1":18.499553680419922,"u2":21.106136322021484},{"code":2101,"所属":"研究部ESG研究課","部":"研究部","課":"ESG研究課","u1":18.66156005859375,"u2":21.268129348754883},{"code":2102,"所属":"研究部先端技術研究室","部":"研究部","課":"先端技術研究室","u1":18.973464965820312,"u2":21.58000946044922},{"code":2501,"所属":"研究部R&D企画課","部":"研究部","課":"R&D企画課","u1":18.726104736328125,"u2":21.33260726928711},{"code":5101,"所属":"経理部決算課","部":"経理部","課":"決算課","u1":10.102717399597168,"u2":-3.059133768081665},{"code":5102,"所属":"経理部予算管理課","部":"経理部","課":"予算管理課","u1":10.212045669555664,"u2":-3.3312058448791504},{"code":5103,"所属":"経理部債権管理グループ","部":"経理部","課":"債権管理グループ","u1":10.661145210266113,"u2":-2.8250863552093506},{"code":5104,"所属":"経理部税務課","部":"経理部","課":"税務課","u1":10.45973014831543,"u2":-2.984104633331299},{"code":5105,"所属":"経理部支払管理グループ","部":"経理部","課":"支払管理グループ","u1":10.26830768585205,"u2":-3.1670544147491455},{"code":5201,"所属":"総務部給与課","部":"総務部","課":"給与課","u1":-0.9134336113929749,"u2":10.754008293151855},{"code":5202,"所属":"総務部福利厚生課","部":"総務部","課":"福利厚生課","u1":-1.0948606729507446,"u2":10.572809219360352},{"code":5203,"所属":"総務部人事課","部":"総務部","課":"人事課","u1":-0.7160903215408325,"u2":10.950981140136719},{"code":5204,"所属":"総務部安全衛生グループ","部":"総務部","課":"安全衛生グループ","u1":-0.693838357925415,"u2":10.973751068115234},{"code":5301,"所属":"総務部法務グループ","部":"総務部","課":"法務グループ","u1":-0.4998098909854889,"u2":11.168089866638184},{"code":8001,"所属":"開発部第一開発課","部":"開発部","課":"第一開発課","u1":6.165646076202393,"u2":5.367562294006348},{"code":8002,"所属":"開発部第二開発課","部":"開発部","課":"第二開発課","u1":6.516080379486084,"u2":5.178040981292725},{"code":8003,"所属":"開発部第三開発課","部":"開発部","課":"第三開発課","u1":5.662019729614258,"u2":5.8957343101501465},{"code":8005,"所属":"開発部第五開発課","部":"開発部","課":"第五開発課","u1":5.854657173156738,"u2":5.063250541687012},{"code":8006,"所属":"開発部第六開発課","部":"開発部","課":"第六開発課","u1":6.400854587554932,"u2":5.63282585144043},{"code":8007,"所属":"開発部第七開発課","部":"開発部","課":"第七開発課","u1":6.982589244842529,"u2":5.290122985839844},{"code":8021,"所属":"開発部調達グループ","部":"開発部","課":"調達グループ","u1":5.148535251617432,"u2":5.658754825592041},{"code":8101,"所属":"開発部基盤開発課","部":"開発部","課":"基盤開発課","u1":6.71372127532959,"u2":5.666926383972168},{"code":8102,"所属":"開発部標準技術開発室","部":"開発部","課":"標準技術開発室","u1":4.803199768066406,"u2":5.073428153991699},{"code":8201,"所属":"開発部保守グループ","部":"開発部","課":"保守グループ","u1":5.041715145111084,"u2":5.256839752197266},{"code":8202,"所属":"開発部品質保証課","部":"開発部","課":"品質保証課","u1":5.039482593536377,"u2":4.895658493041992},{"code":8501,"所属":"開発部サービス開発室","部":"開発部","課":"サービス開発室","u1":17.726858139038086,"u2":-11.739208221435547},{"code":8502,"所属":"開発部新技術推進室","部":"開発部","課":"新技術推進室","u1":6.038595199584961,"u2":5.853954315185547},{"code":9001,"所属":"開発部情報システム課","部":"開発部","課":"情報システム課","u1":4.894556045532227,"u2":5.877152919769287},{"code":9002,"所属":"開発部デジタル推進室","部":"開発部","課":"デジタル推進室","u1":7.150432586669922,"u2":5.456169605255127}],"cluster_reps":{"1":{"eid":"000421","cluster":1,"dept":"営業部","path_codes":[1002,1101,1303,1201,1302],"path_names":["営業部第二営業課","営業部関西支店","営業部マーケティング室","営業部海外事業開発室","営業部商品企画室"]},"2":{"eid":"000143","cluster":2,"dept":"開発部","path_codes":[9001,9002],"path_names":["開発部情報システム課","開発部デジタル推進室"]},"3":{"eid":"000006","cluster":3,"dept":"営業部","path_codes":[1001,1003,1103],"path_names":["営業部第一営業課","営業部第三営業課","営業部名古屋支店"]},"4":{"eid":"000547","cluster":4,"dept":"営業部","path_codes":[1101,1003,1103,1102,1001,1102],"path_names":["営業部関西支店","営業部第三営業課","営業部名古屋支店","営業部東北支店","営業部第一営業課","営業部東北支店"]},"5":{"eid":"000525","cluster":5,"dept":"経理部","path_codes":[5102,5104,5105,5103,5101],"path_names":["経理部予算管理課","経理部税務課","経理部支払管理グループ","経理部債権管理グループ","経理部決算課"]},"6":{"eid":"000477","cluster":6,"dept":"総務部","path_codes":[5204,5202,5201,5203,5301],"path_names":["総務部安全衛生グループ","総務部福利厚生課","総務部給与課","総務部人事課","総務部法務グループ"]},"7":{"eid":"000518","cluster":7,"dept":"開発部","path_codes":[8005,8201],"path_names":["開発部第五開発課","開発部保守グループ"]},"8":{"eid":"000261","cluster":8,"dept":"開発部","path_codes":[8002,8502,8005,8202,8003],"path_names":["開発部第二開発課","開発部新技術推進室","開発部第五開発課","開発部品質保証課","開発部第三開発課"]},"9":{"eid":"000580","cluster":9,"dept":"開発部","path_codes":[8001,9001],"path_names":["開発部第一開発課","開発部情報システム課"]},"10":{"eid":"000498","cluster":10,"dept":"開発部","path_codes":[8007,8101,5203,1303,1103,2002,8001],"path_names":["開発部第七開発課","開発部基盤開発課","総務部人事課","営業部マーケティング室","営業部名古屋支店","研究部生産技術開発課","開発部第一開発課"]},"11":{"eid":"000447","cluster":11,"dept":"開発部","path_codes":[8001,2001,8101,8102],"path_names":["開発部第一開発課","研究部基盤技術開発課","開発部基盤開発課","開発部標準技術開発室"]},"12":{"eid":"000530","cluster":12,"dept":"研究部","path_codes":[2002,2102,2001,2501],"path_names":["研究部生産技術開発課","研究部先端技術研究室","研究部基盤技術開発課","研究部R&D企画課"]}},"cluster_labels":{"1":"営業マーケ系","2":"デジタル推進室","3":"若手営業","4":"営業拠点ローテ","5":"経理部","6":"総務部","7":"開発部若手中途","8":"開発部直線型","9":"情報システム課","10":"サービス開発室","11":"開発部シニア","12":"研究部"}};
+
+const DEPT_COLORS = {
+  "営業部": { fill:"#B5D4F4", stroke:"#185FA5", text:"#0C447C" },
+  "研究部": { fill:"#9FE1CB", stroke:"#0F6E56", text:"#085041" },
+  "経理部": { fill:"#FAC775", stroke:"#854F0B", text:"#633806" },
+  "総務部": { fill:"#F5C4B3", stroke:"#993C1D", text:"#712B13" },
+  "開発部": { fill:"#CECBF6", stroke:"#534AB7", text:"#3C3489" },
+};
+const CLUSTER_COLORS = ["#185FA5","#0F6E56","#854F0B","#993C1D","#534AB7","#3B6D11","#D85A30","#A32D2D","#0C447C","#3C3489","#085041","#BA7517"];
+
+const outer  = document.getElementById('canvasOuter');
+const canvas = document.getElementById('c');
+const ctx    = canvas.getContext('2d');
+
+let W, H, DPR;
+let baseScale, baseOffX, baseOffY;
+let zoom = 1, panX = 0, panY = 0;
+let nodes = [];
+let activeCluster = null;
+let pathProgress  = 1;
+let viewRAF = null, pathRAF = null;
+let isPanning = false, panStartX, panStartY, panStartPanX, panStartPanY;
+
+function initCanvas() {
+  DPR = devicePixelRatio || 1;
+  W = outer.clientWidth; H = outer.clientHeight;
+  canvas.width  = W * DPR; canvas.height = H * DPR;
+  canvas.style.width  = W + 'px'; canvas.style.height = H + 'px';
+}
+
+function buildNodes() {
+  const u1s = DATA.nodes.map(n=>n.u1), u2s = DATA.nodes.map(n=>n.u2);
+  const minU1=Math.min(...u1s), maxU1=Math.max(...u1s);
+  const minU2=Math.min(...u2s), maxU2=Math.max(...u2s);
+  const pad = 56;
+  const sx=(W-pad*2)/(maxU1-minU1), sy=(H-pad*2)/(maxU2-minU2);
+  baseScale = Math.min(sx,sy);
+  baseOffX  = pad + ((W-pad*2)-(maxU1-minU1)*baseScale)/2 - minU1*baseScale;
+  baseOffY  = pad + ((H-pad*2)-(maxU2-minU2)*baseScale)/2 - minU2*baseScale;
+  nodes = DATA.nodes.map(n => ({
+    ...n, bx: n.u1*baseScale+baseOffX, by: n.u2*baseScale+baseOffY,
+  }));
+}
+
+function computeTargetView(codes) {
+  const pts = codes.map(c=>nodes.find(n=>n.code===c)).filter(Boolean);
+  if(!pts.length) return {zoom:1,panX:0,panY:0};
+  const PAD=80;
+  const minBx=Math.min(...pts.map(n=>n.bx))-PAD, maxBx=Math.max(...pts.map(n=>n.bx))+PAD;
+  const minBy=Math.min(...pts.map(n=>n.by))-PAD, maxBy=Math.max(...pts.map(n=>n.by))+PAD;
+  const tz = Math.min(6, Math.max(0.6, Math.min(W/(maxBx-minBx), H/(maxBy-minBy))*0.88));
+  const cx=(minBx+maxBx)/2, cy=(minBy+maxBy)/2;
+  return { zoom:tz, panX:-(cx-W/2)*tz, panY:-(cy-H/2)*tz };
+}
+
+function easeInOut(t){ return t<0.5?2*t*t:-1+(4-2*t)*t; }
+function tx(bx){ return (bx-W/2)*zoom+W/2+panX; }
+function ty(by){ return (by-H/2)*zoom+H/2+panY; }
+function codePos(code){ const n=nodes.find(n=>n.code===code); return n?{x:tx(n.bx),y:ty(n.by)}:null; }
+
+function drawArrow(x1,y1,x2,y2,color,progress,step) {
+  const dx=x2-x1, dy=y2-y1;
+  const ex=x1+dx*progress, ey=y1+dy*progress;
+  ctx.save();
+  ctx.strokeStyle=color; ctx.lineWidth=2; ctx.setLineDash([]);
+  ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(ex,ey); ctx.stroke();
+  if(progress>=0.95){
+    const a=Math.atan2(dy,dx), L=8;
+    ctx.fillStyle=color; ctx.beginPath();
+    ctx.moveTo(ex,ey);
+    ctx.lineTo(ex-L*Math.cos(a-0.4),ey-L*Math.sin(a-0.4));
+    ctx.lineTo(ex-L*Math.cos(a+0.4),ey-L*Math.sin(a+0.4));
+    ctx.closePath(); ctx.fill();
+  }
+  if(progress>=0.45){
+    const mx=x1+dx*0.5, my=y1+dy*0.5, r=8;
+    ctx.fillStyle=color; ctx.beginPath(); ctx.arc(mx,my,r,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle='#fff';
+    ctx.font='500 10px -apple-system,sans-serif';
+    ctx.textAlign='center'; ctx.textBaseline='middle';
+    ctx.fillText(String(step+1),mx,my);
+  }
+  ctx.restore();
+}
+
+function render(){
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  ctx.clearRect(0,0,W,H);
+  const rep = activeCluster ? DATA.cluster_reps[String(activeCluster)] : null;
+  const pathSet = new Set(rep?rep.path_codes:[]);
+  const r0  = Math.max(5,Math.min(9,7*Math.pow(zoom,0.4)));
+  const rHi = r0+3;
+
+  nodes.forEach(n=>{
+    const x=tx(n.bx), y=ty(n.by), inPath=pathSet.has(n.code), dimmed=activeCluster&&!inPath;
+    const dc=DEPT_COLORS[n.部]||{fill:'#ddd',stroke:'#aaa'};
+    ctx.save(); ctx.globalAlpha=dimmed?0.18:1;
+    ctx.beginPath(); ctx.arc(x,y,inPath?rHi:r0,0,Math.PI*2);
+    ctx.fillStyle=dc.fill; ctx.fill();
+    ctx.strokeStyle=dc.stroke; ctx.lineWidth=inPath?2:0.8; ctx.stroke();
+    ctx.restore();
+  });
+
+  nodes.forEach(n=>{
+    const x=tx(n.bx), y=ty(n.by), inPath=pathSet.has(n.code), dimmed=activeCluster&&!inPath;
+    if(dimmed&&zoom<1.8) return;
+    const dc=DEPT_COLORS[n.部]||{text:'#555'};
+    const short=n.課
+      .replace(/グループ$/,'G').replace(/開発課$/,'DC').replace(/営業課$/,'SC')
+      .replace(/支店$/,'BR').replace(/技術開発課$/,'TC').replace(/技術研究室$/,'TR')
+      .replace(/事業開発室$/,'ER').replace(/企画課$/,'PC').replace(/企画室$/,'PR')
+      .replace(/管理課$/,'MC').replace(/管理グループ$/,'MG').replace(/システム課$/,'IS')
+      .replace(/推進室$/,'DR').replace(/保証課$/,'QA').replace(/保守グループ$/,'MG')
+      .replace(/安全衛生グループ$/,'SG');
+    const fs=Math.max(9,Math.min(13,10*Math.pow(zoom,0.5)));
+    ctx.save(); ctx.globalAlpha=dimmed?0.28:1;
+    ctx.font=`${inPath?'500':'400'} ${fs}px -apple-system,sans-serif`;
+    ctx.fillStyle=dc.text;
+    ctx.textAlign='center'; ctx.textBaseline='top';
+    ctx.fillText(short,x,y+(inPath?rHi:r0)+2);
+    ctx.restore();
+  });
+
+  if(rep&&rep.path_codes.length>1){
+    const color=CLUSTER_COLORS[(activeCluster-1)%CLUSTER_COLORS.length];
+    const total=rep.path_codes.length-1;
+    for(let i=0;i<total;i++){
+      const sS=i/total, sE=(i+1)/total;
+      let sp=0;
+      if(pathProgress>=sE) sp=1;
+      else if(pathProgress>sS) sp=(pathProgress-sS)/(1/total);
+      if(sp<=0) continue;
+      const p1=codePos(rep.path_codes[i]), p2=codePos(rep.path_codes[i+1]);
+      if(p1&&p2) drawArrow(p1.x,p1.y,p2.x,p2.y,color,sp,i);
+    }
+    if(pathProgress>=1){
+      const s=codePos(rep.path_codes[0]);
+      if(s){
+        ctx.save(); ctx.fillStyle=color;
+        ctx.beginPath(); ctx.arc(s.x,s.y,6,0,Math.PI*2); ctx.fill();
+        ctx.fillStyle='#fff';
+        ctx.font='500 9px -apple-system,sans-serif';
+        ctx.textAlign='center'; ctx.textBaseline='middle';
+        ctx.fillText('S',s.x,s.y); ctx.restore();
+      }
+    }
+  }
+}
+
+function animateView(toView,onDone){
+  if(viewRAF) cancelAnimationFrame(viewRAF);
+  if(pathRAF) cancelAnimationFrame(pathRAF);
+  pathProgress=0;
+  const from={zoom,panX,panY}, dur=550, t0=performance.now();
+  function step(now){
+    const t=Math.min((now-t0)/dur,1), e=easeInOut(t);
+    zoom =from.zoom +(toView.zoom -from.zoom )*e;
+    panX =from.panX +(toView.panX -from.panX )*e;
+    panY =from.panY +(toView.panY -from.panY )*e;
+    render();
+    if(t<1) viewRAF=requestAnimationFrame(step);
+    else{ viewRAF=null; if(onDone) onDone(); }
+  }
+  viewRAF=requestAnimationFrame(step);
+}
+
+function animatePath(){
+  if(pathRAF) cancelAnimationFrame(pathRAF);
+  pathProgress=0;
+  const dur=750, t0=performance.now();
+  function step(now){
+    pathProgress=Math.min((now-t0)/dur,1); render();
+    if(pathProgress<1) pathRAF=requestAnimationFrame(step); else pathRAF=null;
+  }
+  pathRAF=requestAnimationFrame(step);
+}
+
+function selectCluster(c){
+  if(viewRAF) cancelAnimationFrame(viewRAF);
+  if(pathRAF) cancelAnimationFrame(pathRAF);
+  activeCluster=(activeCluster===c)?null:c;
+  document.querySelectorAll('.cluster-btn').forEach(btn=>{
+    const on=parseInt(btn.dataset.c)===activeCluster;
+    btn.classList.toggle('active',on);
+    btn.style.background=on?CLUSTER_COLORS[(activeCluster-1)%CLUSTER_COLORS.length]:'';
+    btn.style.color=on?'#fff':'';
+  });
+  updateInfo();
+  if(!activeCluster) animateView({zoom:1,panX:0,panY:0},null);
+  else {
+    const rep=DATA.cluster_reps[String(activeCluster)];
+    animateView(computeTargetView(rep.path_codes),()=>animatePath());
+  }
+}
+
+function manualZoom(factor,cx,cy){
+  if(viewRAF){cancelAnimationFrame(viewRAF);viewRAF=null;}
+  const nz=Math.max(0.6,Math.min(8,zoom*factor));
+  panX-=(cx-W/2)*(nz-zoom); panY-=(cy-H/2)*(nz-zoom); zoom=nz; render();
+}
+
+function resetView(){
+  if(viewRAF){cancelAnimationFrame(viewRAF);viewRAF=null;}
+  if(pathRAF){cancelAnimationFrame(pathRAF);pathRAF=null;}
+  activeCluster=null; pathProgress=1;
+  document.querySelectorAll('.cluster-btn').forEach(btn=>{
+    btn.classList.remove('active'); btn.style.background=''; btn.style.color='';
+  });
+  updateInfo();
+  animateView({zoom:1,panX:0,panY:0},null);
+}
+
+function updateInfo(){
+  const panel=document.getElementById('info');
+  if(!activeCluster){
+    panel.innerHTML='<p class="info-title" style="color:#aaa;font-weight:400;">クラスターを選択するとキャリアパスが表示されます</p>';
+    return;
+  }
+  const rep=DATA.cluster_reps[String(activeCluster)];
+  const label=DATA.cluster_labels[String(activeCluster)];
+  const color=CLUSTER_COLORS[(activeCluster-1)%CLUSTER_COLORS.length];
+  const dc=DEPT_COLORS[rep.dept]||{fill:'#eee',text:'#333'};
+  const steps=rep.path_names.map((name,i)=>{
+    const short=name.replace(/^(営業部|研究部|経理部|総務部|開発部)/,'');
+    const arrow=i<rep.path_names.length-1?'<span class="step-arrow">→</span>':'';
+    const num=`<span style="display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:50%;background:${color};color:#fff;font-size:9px;font-weight:500;margin-right:3px;">${i+1}</span>`;
+    return `<span style="display:inline-flex;align-items:center;gap:2px;">${num}${short}</span>${arrow}`;
+  }).join('');
+  panel.innerHTML=`
+    <p class="info-title">C${activeCluster}：${label}
+      <span style="display:inline-block;font-size:11px;padding:2px 8px;border-radius:10px;font-weight:500;margin-left:6px;background:${dc.fill};color:${dc.text}">${rep.dept}</span>
+    </p>
+    <p class="info-sub" style="margin-bottom:6px;">代表者 ID ${rep.eid}</p>
+    <div style="font-size:12px;line-height:2.2;color:#1a1a1a;">${steps}</div>`;
+}
+
+outer.addEventListener('wheel',e=>{
+  e.preventDefault();
+  const r=outer.getBoundingClientRect();
+  manualZoom(e.deltaY<0?1.12:1/1.12,e.clientX-r.left,e.clientY-r.top);
+},{passive:false});
+outer.addEventListener('mousedown',e=>{
+  isPanning=true; panStartX=e.clientX; panStartY=e.clientY;
+  panStartPanX=panX; panStartPanY=panY;
+  if(viewRAF){cancelAnimationFrame(viewRAF);viewRAF=null;}
+});
+window.addEventListener('mousemove',e=>{ if(!isPanning)return; panX=panStartPanX+(e.clientX-panStartX); panY=panStartPanY+(e.clientY-panStartY); render(); });
+window.addEventListener('mouseup',()=>{ isPanning=false; });
+outer.addEventListener('touchstart',e=>{ if(e.touches.length!==1)return; isPanning=true; panStartX=e.touches[0].clientX; panStartY=e.touches[0].clientY; panStartPanX=panX; panStartPanY=panY; if(viewRAF){cancelAnimationFrame(viewRAF);viewRAF=null;} },{passive:true});
+outer.addEventListener('touchmove',e=>{ if(!isPanning||e.touches.length!==1)return; e.preventDefault(); panX=panStartPanX+(e.touches[0].clientX-panStartX); panY=panStartPanY+(e.touches[0].clientY-panStartY); render(); },{passive:false});
+outer.addEventListener('touchend',()=>{ isPanning=false; });
+
+document.getElementById('zoomIn').addEventListener('click',()=>manualZoom(1.4,W/2,H/2));
+document.getElementById('zoomOut').addEventListener('click',()=>manualZoom(1/1.4,W/2,H/2));
+document.getElementById('zoomReset').addEventListener('click',resetView);
+
+(function buildControls(){
+  const wrap=document.getElementById('controls');
+  for(let c=1;c<=12;c++){
+    const btn=document.createElement('button');
+    btn.className='cluster-btn'; btn.dataset.c=c;
+    btn.textContent=`C${c} ${DATA.cluster_labels[String(c)]}`;
+    btn.addEventListener('click',()=>selectCluster(c));
+    wrap.appendChild(btn);
+  }
+})();
+
+(function buildLegend(){
+  const wrap=document.getElementById('legend');
+  Object.entries(DEPT_COLORS).forEach(([dept,dc])=>{
+    const item=document.createElement('div');
+    item.className='legend-item';
+    item.innerHTML=`<span class="legend-dot" style="background:${dc.fill};border:1.5px solid ${dc.stroke}"></span>${dept}`;
+    wrap.appendChild(item);
+  });
+})();
+
+initCanvas(); buildNodes(); render();
+window.addEventListener('resize',()=>{ initCanvas(); buildNodes(); render(); });
+</script>
+</body>
+</html>
